@@ -1,0 +1,146 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>City bridge fireworks</title>
+<meta name="claude:search" content="A real-time 3D night scene of fireworks over a lit cable bridge, city and river. Drag to look around, press C for a close view of the traffic, F for fullscreen.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html,body{margin:0;height:100%;overflow:hidden;background:#02040c;color:#cdd8f0;font:13px system-ui,sans-serif}canvas{display:block;touch-action:none}#h{position:fixed;left:12px;bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));opacity:.7}</style></head><body>
+<div id="h">Drag to look around. C: traffic close-up. F: fullscreen.</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/AfterimageShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/shaders/GammaCorrectionShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/postprocessing/AfterimagePass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/objects/Reflector.js"></script>
+<script>
+const T=THREE,R=Math.random,V=(x,y,z)=>new T.Vector3(x,y,z),ADD=T.AdditiveBlending;
+const ren=new T.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,1.5));ren.setSize(innerWidth,innerHeight);
+ren.toneMapping=T.ACESFilmicToneMapping;document.body.appendChild(ren.domElement);
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(45,innerWidth/innerHeight,.5,2000);
+function tex(w,h,draw,rx=1,ry=1){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rx,ry);t.encoding=T.sRGBEncoding;t.anisotropy=8;return t}
+function noise(g,w,h,base,v,n){g.fillStyle=`rgb(${base},${base},${base+6})`;g.fillRect(0,0,w,h);for(let i=0;i<n;i++){const s=base+(R()-.5)*v|0;g.fillStyle=`rgb(${s},${s},${s+6})`;g.fillRect(R()*w,R()*h,2,2)}}
+const std=o=>new T.MeshStandardMaterial(o),phys=o=>new T.MeshPhysicalMaterial(o);
+function mesh(g,m,x=0,y=0,z=0){const o=new T.Mesh(g,m);o.position.set(x,y,z);scene.add(o);return o}
+const D=new T.Object3D();
+function inst(g,m,n,place){const o=new T.InstancedMesh(g,m,n);for(let i=0;i<n;i++){D.position.set(0,0,0);D.rotation.set(0,0,0);D.scale.set(1,1,1);place(D,i,o);D.updateMatrix();o.setMatrixAt(i,D.matrix)}o.frustumCulled=false;scene.add(o);return o}
+
+// Night sky, generated in high dynamic range and used to light every PBR surface
+const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,vertexShader:`varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+fragmentShader:`varying vec3 p;float h(vec3 q){return fract(sin(dot(q,vec3(12.9,78.2,37.7)))*43758.5);}
+void main(){vec3 d=normalize(p);float y=max(d.y,0.);vec3 c=mix(vec3(.07,.045,.08),vec3(.002,.005,.02),pow(y,.35));
+c+=vec3(.9)*step(.9975,h(floor(d*330.)))*smoothstep(.08,.3,y);
+float m=max(dot(d,normalize(vec3(-.55,.38,-.75))),0.);c+=vec3(7.,7.5,9.)*smoothstep(.9996,.9998,m)+vec3(.08,.1,.18)*pow(m,60.);gl_FragColor=vec4(c,1.);}`});
+const sky=new T.Mesh(new T.SphereGeometry(900,48,24),skyMat);scene.add(sky);
+const env=new T.Scene();env.add(sky.clone());
+scene.environment=new T.PMREMGenerator(ren).fromScene(env,0,1,1000).texture;
+scene.add(new T.HemisphereLight(0x5566aa,0x221a22,.5));
+const moon=new T.DirectionalLight(0x99aaff,.5);moon.position.set(-50,60,40);scene.add(moon);
+const burstLight=new T.PointLight(0xffffff,0,400,1.5);burstLight.position.set(0,55,-10);scene.add(burstLight);
+
+// Water with true planar reflection and ripples
+const water=new T.Reflector(new T.PlaneGeometry(900,600),{textureWidth:1024,textureHeight:1024,shader:{
+uniforms:{color:{value:null},tDiffuse:{value:null},textureMatrix:{value:null},time:{value:0}},
+vertexShader:`uniform mat4 textureMatrix;varying vec4 u;varying vec3 w;void main(){u=textureMatrix*vec4(position,1.);w=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+fragmentShader:`uniform sampler2D tDiffuse;uniform float time;varying vec4 u;varying vec3 w;
+void main(){vec2 p=w.xz;float a=sin(p.x*.35+p.y*.9+time*1.6)+sin(p.x*1.3-p.y*.6+time*2.3)*.5+sin(p.y*2.7+p.x*.4-time*3.)*.3;
+float b=cos(p.y*.5-p.x*.2+time)+sin(p.x*2.1+p.y*1.9+time*2.8)*.3;vec2 uv=u.xy/u.w+vec2(b*.004,a*.009);
+vec3 c=texture2D(tDiffuse,uv).rgb*.5+texture2D(tDiffuse,uv+vec2(0,.012)).rgb*.25;gl_FragColor=vec4(c+vec3(.004,.009,.022),1.);}`}});
+water.rotation.x=-Math.PI/2;scene.add(water);
+
+// Bridge with textured asphalt and concrete
+const road=tex(512,256,(g,w,h)=>{noise(g,w,h,42,30,9000);g.fillStyle='#d8d8c8';for(let x=0;x<w;x+=128)g.fillRect(x,126,64,4);g.fillStyle='#e0b040';g.fillRect(0,8,w,4);g.fillRect(0,244,w,4)},16,1);
+const conc=tex(256,256,(g,w,h)=>{noise(g,w,h,135,45,7000);g.fillStyle='#0004';for(let y=0;y<h;y+=64)g.fillRect(0,y,w,2)},1,4);
+const concrete=std({map:conc,bumpMap:conc,bumpScale:.15,roughness:.8}),steel=std({color:0xaab8cc,metalness:.9,roughness:.3});
+mesh(new T.BoxGeometry(260,1.6,11),concrete,0,7,0);
+mesh(new T.PlaneGeometry(260,10),std({map:road,roughness:.45,metalness:.1}),0,7.82,0).rotation.x=-Math.PI/2;
+for(const z of[-5.4,5.4]){mesh(new T.BoxGeometry(260,.15,.15),steel,0,9,z);mesh(new T.BoxGeometry(260,.12,.1),std({emissive:0x2299ff,emissiveIntensity:2.5}),0,6.4,z)}
+inst(new T.CylinderGeometry(.08,.08,1.2,8),steel,260,(d,i)=>d.position.set((i>>1)*2-129,8.4,i%2?5.4:-5.4));
+const cables=[];for(const x of[-38,38])for(const z of[-6,6]){mesh(new T.CylinderGeometry(.7,1.2,38,32),concrete,x,19,z);
+for(let k=1;k<=10;k++)for(const s of[-1,1])cables.push([V(x,36-k*.9,z),V(x+s*k*3.6,7.8,z*.9)])}
+inst(new T.CylinderGeometry(.07,.07,1,8),steel,cables.length,(d,i)=>{const[a,b]=cables[i];d.position.copy(a).add(b).multiplyScalar(.5);d.scale.y=a.distanceTo(b);d.quaternion.setFromUnitVectors(V(0,1,0),b.clone().sub(a).normalize())});
+
+// Volumetric light cones and glows
+const vol=(color,power)=>new T.ShaderMaterial({transparent:true,depthWrite:false,blending:ADD,side:T.DoubleSide,uniforms:{c:{value:new T.Color(color)},k:{value:power}},
+vertexShader:`varying float h;varying vec3 n,e;void main(){h=uv.y;vec4 p=vec4(position,1.);vec3 m=normal;
+#ifdef USE_INSTANCING
+p=instanceMatrix*p;m=mat3(instanceMatrix)*m;
+#endif
+vec4 v=modelViewMatrix*p;n=normalize(normalMatrix*m);e=-v.xyz;gl_Position=projectionMatrix*v;}`,
+fragmentShader:`uniform vec3 c;uniform float k;varying float h;varying vec3 n,e;void main(){float f=pow(abs(dot(normalize(n),normalize(e))),2.);gl_FragColor=vec4(c,k*f*pow(h,1.6));}`});
+const lampX=i=>(i>>1)*18-117,lampZ=i=>i%2?4.9:-4.9;
+inst(new T.CylinderGeometry(.09,.14,5,12),steel,28,(d,i)=>d.position.set(lampX(i),10.3,lampZ(i)));
+inst(new T.SphereGeometry(.35,24,16),std({emissive:0xffc070,emissiveIntensity:5}),28,(d,i)=>d.position.set(lampX(i),12.8,lampZ(i)));
+inst(new T.ConeGeometry(2.6,5,32,1,true),vol(0xffb060,.3),28,(d,i)=>d.position.set(lampX(i),10.3,lampZ(i)));
+for(const x of[-38,38])for(const z of[-6,6]){const c=mesh(new T.ConeGeometry(3.5,30,32,1,true),vol(0x4488ff,.22),x,15,z+Math.sign(z)*1.3);c.rotation.x=Math.PI;
+mesh(new T.SphereGeometry(.55,24,16),std({emissive:0xff2010,emissiveIntensity:6}),x,38.6,z)}
+
+// City: instanced towers with emissive window maps
+const win=tex(128,256,(g,w,h)=>{g.fillStyle='#000';g.fillRect(0,0,w,h);for(let x=6;x<w;x+=16)for(let y=8;y<h;y+=16)if(R()<.32){g.fillStyle=['#ffd089','#ffe9bd','#a9ceff'][R()*R()*3|0];g.fillRect(x,y,8,9)}});
+inst(new T.BoxGeometry(1,1,1),std({color:0x1b2236,metalness:.6,roughness:.35,emissive:0xffffff,emissiveMap:win,emissiveIntensity:.75}),170,d=>{const h=8+R()*R()*38;d.scale.set(5+R()*7,h,5+R()*7);d.position.set(R()*280-140,h/2,-26-R()*75)});
+mesh(new T.BoxGeometry(300,1.4,90),std({color:0x0a0d16}),0,0,-68);
+
+// Vehicles: smooth bevelled bodies, glass, alloy wheels, emissive lamps; all instanced
+function side(pts,depth,bev){const s=new T.Shape();s.moveTo(...pts[0]);for(const p of pts.slice(1))p.length>2?s.quadraticCurveTo(...p):s.lineTo(...p);
+const g=new T.ExtrudeGeometry(s,{depth,curveSegments:32,bevelThickness:bev,bevelSize:bev,bevelSegments:8});g.translate(0,0,-depth/2);return g}
+const paintMap=tex(256,256,(g,w,h)=>{noise(g,w,h,235,30,9000);g.fillStyle='#333';g.fillRect(122,0,2,h);g.fillRect(0,150,w,2)},.45,.6);
+paintMap.offset.set(.5,0);
+const tyreMap=tex(256,64,(g,w,h)=>{noise(g,w,h,30,14,900);g.fillStyle='#000';for(let x=0;x<w;x+=10)g.fillRect(x,0,4,h)},4,1);
+const parts=[];const part=(g,m,offs)=>{const o=new T.InstancedMesh(g,m,24*offs.length);o.frustumCulled=false;scene.add(o);parts.push({o,offs});return o};
+const body=part(side([[-2.2,.4],[2.1,.4],[2.3,.75,2.3,.4],[1.3,1.1,2.25,1.05],[-1.7,1.15],[-2.25,.8,-2.25,1.15],[-2.2,.4]],1.6,.18),phys({map:paintMap,metalness:.7,roughness:.28,clearcoat:1,clearcoatRoughness:.06}),[V(0,0,0)]);
+part(side([[-1.4,1.2],[1.15,1.2],[.25,1.8,.7,1.75],[-.85,1.8],[-1.4,1.2,-1.3,1.75]],1.35,.12),phys({color:0x0a1420,metalness:1,roughness:.05,clearcoat:1}),[V(0,0,0)]);
+const W4=[V(-1.4,.45,.95),V(1.4,.45,.95),V(-1.4,.45,-.95),V(1.4,.45,-.95)];
+part(new T.TorusGeometry(.34,.14,24,48),std({map:tyreMap,roughness:.9}),W4);
+const rim=new T.CylinderGeometry(.25,.25,.2,32);rim.rotateX(Math.PI/2);part(rim,steel,W4);
+const spoke=new T.BoxGeometry(.46,.06,.23);part(spoke,std({color:0x222222,metalness:1,roughness:.3}),W4);
+const lamp=new T.SphereGeometry(.13,16,12),lamps=x=>[V(x,.82,.55),V(x,.82,-.55)];
+part(lamp,std({emissive:0xfff2cc,emissiveIntensity:6}),lamps(2.42));part(lamp,std({emissive:0xff1505,emissiveIntensity:4}),lamps(-2.4));
+const beam=new T.ConeGeometry(1.1,7,24,1,true);beam.rotateZ(Math.PI/2);part(beam,vol(0xfff0c8,.14),[V(5.9,.75,.55),V(5.9,.75,-.55)]);
+const paints=[0xc0182a,0x1656b8,0xe8e8ee,0x111318,0xd89a10,0x0d7a62];
+const cars=[...Array(24)].map((_,i)=>{body.setColorAt(i,new T.Color(paints[i%6]));return{x:(i>>1)*21.5-129+R()*5,dir:i%2?1:-1,speed:i%2?11:13}});
+const M=new T.Matrix4(),L=new T.Matrix4();
+function drive(dt){cars.forEach((c,i)=>{c.x=((c.x+c.dir*c.speed*dt+130)%260+260)%260-130;D.position.set(c.x,7.85,c.dir*-2.4);D.rotation.set(0,c.dir>0?0:Math.PI,0);D.scale.set(1,1,1);D.updateMatrix();
+for(const p of parts){p.offs.forEach((f,j)=>{L.makeTranslation(f.x,f.y,f.z);if(p.o.geometry===spoke)L.multiply(M.makeRotationZ(-c.x*c.dir/.45));p.o.setMatrixAt(i*p.offs.length+j,M.multiplyMatrices(D.matrix,L))});p.o.instanceMatrix.needsUpdate=true}})}
+
+// Fireworks: every spark's path is calculated on the GPU
+const vs=`attribute float lag,seed;uniform float t,drag,px,size,life;varying float a;
+void main(){float s=max(t-lag,0.),r=(1.-exp(-drag*s))/drag;vec3 p=position*r;p.y-=5.*(s-r)/drag;
+a=step(lag,t)*max(1.-t/life,0.)*(1.-lag*5.)*(.65+.35*sin(seed*90.+t*22.));
+vec4 v=modelViewMatrix*vec4(p,1.);gl_PointSize=size*px/-v.z*(1.-lag*2.5);gl_Position=projectionMatrix*v;}`;
+const fs=`uniform vec3 c;varying float a;void main(){float d=length(gl_PointCoord-.5)*2.;gl_FragColor=vec4(c*2.,a*max(1.-d*d,0.));}`;
+const shows=[];
+function burst(start,color,x,y,n,speed,drag,life,size){const pos=[],lag=[],seed=[];
+for(let i=0;i<n;i++){const u=1-2*(i+.5)/n,r=Math.sqrt(1-u*u),q=i*2.39996,v=speed*(.85+R()*.25),s=R();
+for(let k=0;k<10;k++){pos.push(Math.cos(q)*r*v,u*v,Math.sin(q)*r*v);lag.push(k*.018);seed.push(s)}}
+const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('lag',new T.Float32BufferAttribute(lag,1));g.setAttribute('seed',new T.Float32BufferAttribute(seed,1));
+const m=new T.ShaderMaterial({transparent:true,depthWrite:false,blending:ADD,vertexShader:vs,fragmentShader:fs,uniforms:{t:{value:0},drag:{value:drag},life:{value:life},size:{value:size},px:{value:1},c:{value:new T.Color(color)}}});
+const o=new T.Points(g,m);o.position.set(x,y,-20);o.frustumCulled=false;scene.add(o);shows.push({o,start,life,n})}
+burst(1.5,0xffe8cc,0,52,500,52,1.6,3,.75);
+[0xff4660,0x50e68c,0x5aa0ff,0xe666ff,0xffbe3c,0x46e6e6].forEach((c,i)=>burst(2.2+i*.18,c,Math.cos(i)*20,50+Math.sin(i*2)*9,130,22,2,2.2,.8));
+burst(3.8,0xffaa38,0,54,900,54,1.3,4.8,.65);
+burst(6.4,0xfff0dd,-24,50,220,24,1.1,5,.75);burst(6.8,0xfff0dd,24,52,220,24,1.1,5,.75);
+burst(8.6,0xffffff,0,50,160,30,1.4,3.8,1.1);
+burst(0,0xffaa55,0,9,6,1.5,1,1.5,1.4);const rocket=shows[shows.length-1];
+
+const comp=new T.EffectComposer(ren);comp.addPass(new T.RenderPass(scene,cam));
+comp.addPass(new T.AfterimagePass(.4));                       // motion blur
+comp.addPass(new T.UnrealBloomPass(new T.Vector2(innerWidth,innerHeight),.55,.45,.72));
+comp.addPass(new T.ShaderPass(T.GammaCorrectionShader));
+let yaw=0,pitch=0,close=false,drag=null;const cv=ren.domElement;
+cv.onpointerdown=e=>drag=[e.clientX,e.clientY];onpointerup=()=>drag=null;
+onpointermove=e=>{if(!drag)return;yaw=Math.max(-.8,Math.min(.8,yaw-(e.clientX-drag[0])*.004));pitch=Math.max(-.12,Math.min(.5,pitch+(e.clientY-drag[1])*.003));drag=[e.clientX,e.clientY]};
+onkeydown=e=>{if(e.key==='c')close=!close;if(e.key==='f')document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()};
+function resize(){const a=innerWidth/innerHeight;cam.aspect=a;cam.fov=a<1.6?2*Math.atan(Math.tan(.393)*1.78/a)*57.3:45;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);comp.setSize(innerWidth,innerHeight)}
+onresize=resize;resize();
+const clock=new T.Clock();let time=0;
+ren.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);time=(time+dt)%13;drive(dt);water.material.uniforms.time.value=clock.elapsedTime;
+let glow=0;burstLight.color.set(0);
+for(const s of shows){const a=time-s.start;s.o.visible=a>0&&a<s.life;s.o.material.uniforms.t.value=a;s.o.material.uniforms.px.value=innerHeight*ren.getPixelRatio()*1.2;
+if(s.o.visible&&s!==rocket){const k=(1-a/s.life)*s.n/500;glow+=k;burstLight.color.add(s.o.material.uniforms.c.value.clone().multiplyScalar(k))}}
+if(glow)burstLight.color.multiplyScalar(1/glow);burstLight.intensity=Math.min(glow,1.2)*2.5;
+rocket.o.position.y=9+43*(1-(1-Math.min(time/1.5,1))**2);
+const dist=close?30:105,h=close?23:24;
+cam.position.set(Math.sin(yaw)*dist,h+pitch*dist*.6,Math.cos(yaw)*dist);cam.lookAt(0,close?7:28,0);comp.render()});
+</script></body></html>
